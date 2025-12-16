@@ -1,4 +1,4 @@
-module Main exposing (main)
+port module Main exposing (main)
 
 import Browser
 import File exposing (File)
@@ -6,9 +6,17 @@ import File.Select as Select
 import Html exposing (..)
 import Html.Attributes exposing (..)
 import Html.Events exposing (on, onClick, preventDefaultOn)
+import Html.Parser
+import Html.Parser.Util
 import Http
 import Json.Decode as Decode
 import Json.Encode as Encode
+
+
+-- PORTS
+
+
+port scrollToBottom : String -> Cmd msg
 
 
 main : Program Flags Model Msg
@@ -34,6 +42,7 @@ type alias Model =
     , uploadStatus : UploadStatus
     , isDragOver : Bool
     , progressMessages : List String
+    , processedPhotos : List String
     , blogResult : Maybe BlogResult
     }
 
@@ -54,7 +63,10 @@ type alias UploadResponse =
 
 
 type alias BlogResult =
-    { blogContent : String
+    { htmlContent : String
+    , title : String
+    , date : String
+    , authors : String
     , photos : List String
     , postName : String
     }
@@ -77,6 +89,7 @@ type alias SseData =
     { status : String
     , message : Maybe String
     , hasBlog : Maybe Bool
+    , photoName : Maybe String
     }
 
 
@@ -87,6 +100,7 @@ init flags =
       , uploadStatus = Idle
       , isDragOver = False
       , progressMessages = []
+      , processedPhotos = []
       , blogResult = Nothing
       }
     , Cmd.none
@@ -130,14 +144,24 @@ update msg model =
                     )
 
                 "progress" ->
-                    case data.message of
-                        Just message ->
-                            ( { model | progressMessages = model.progressMessages ++ [ message ] }
-                            , Cmd.none
-                            )
+                    let
+                        updatedModel =
+                            case data.message of
+                                Just message ->
+                                    { model | progressMessages = model.progressMessages ++ [ message ] }
 
-                        Nothing ->
-                            ( model, Cmd.none )
+                                Nothing ->
+                                    model
+
+                        finalModel =
+                            case data.photoName of
+                                Just photoName ->
+                                    { updatedModel | processedPhotos = updatedModel.processedPhotos ++ [ photoName ] }
+
+                                Nothing ->
+                                    updatedModel
+                    in
+                    ( finalModel, scrollToBottom "progress-log" )
 
                 "completed" ->
                     case model.uploadStatus of
@@ -194,6 +218,7 @@ update msg model =
                 | uploadStatus = Idle
                 , files = []
                 , progressMessages = []
+                , processedPhotos = []
                 , blogResult = Nothing
               }
             , Cmd.none
@@ -227,6 +252,7 @@ viewContent model =
             div []
                 [ viewProcessing "Generating blog post..."
                 , viewProgressMessages model.progressMessages
+                , viewProcessedPhotos model.serverUrl postName model.processedPhotos
                 , node "sse-listener"
                     [ attribute "url" (model.serverUrl ++ "/api/blog/" ++ postName ++ "/progress")
                     , on "sse-message" (Decode.field "detail" sseDataDecoder |> Decode.map OnSseMessage)
@@ -295,6 +321,7 @@ viewProgressMessages messages =
         , style "margin-top" "20px"
         , style "max-height" "400px"
         , style "overflow-y" "auto"
+        , id "progress-log"
         ]
         [ h3 [ style "margin-top" "0" ]
             [ text "Progress Log" ]
@@ -307,6 +334,41 @@ viewProgressMessage : String -> Html Msg
 viewProgressMessage message =
     div [ style "padding" "4px 0", style "color" "#333" ]
         [ text message ]
+
+
+viewProcessedPhotos : String -> String -> List String -> Html Msg
+viewProcessedPhotos serverUrl postName photos =
+    if List.isEmpty photos then
+        text ""
+
+    else
+        div
+            [ style "margin-top" "20px"
+            ]
+            [ h3 []
+                [ text ("Processed Photos (" ++ String.fromInt (List.length photos) ++ ")") ]
+            , div
+                [ style "display" "grid"
+                , style "grid-template-columns" "repeat(auto-fill, minmax(150px, 1fr))"
+                , style "gap" "10px"
+                , style "margin-top" "10px"
+                ]
+                (List.map (viewPhotoThumbnail serverUrl postName) photos)
+            ]
+
+
+viewPhotoThumbnail : String -> String -> String -> Html Msg
+viewPhotoThumbnail serverUrl postName photoName =
+    img
+        [ src (serverUrl ++ "/api/blog/" ++ postName ++ "/photo/" ++ photoName)
+        , style "width" "100%"
+        , style "height" "150px"
+        , style "object-fit" "cover"
+        , style "border-radius" "8px"
+        , style "box-shadow" "0 2px 4px rgba(0,0,0,0.1)"
+        , alt photoName
+        ]
+        []
 
 
 viewError : String -> Html Msg
@@ -354,35 +416,47 @@ viewBlogResult result model =
                 ]
                 [ text "Create Another Post" ]
             ]
-        , div
-            [ style "background-color" "#fff"
-            , style "border" "1px solid #ddd"
-            , style "border-radius" "8px"
-            , style "padding" "30px"
-            , style "margin-bottom" "30px"
-            ]
-            [ h3 [ style "margin-top" "0" ]
-                [ text "Blog Post Content" ]
-            , pre
-                [ style "white-space" "pre-wrap"
-                , style "font-family" "Georgia, serif"
-                , style "line-height" "1.6"
-                , style "color" "#333"
-                ]
-                [ text result.blogContent ]
-            ]
-        , if not (List.isEmpty result.photos) then
-            div []
-                [ h3 []
-                    [ text "Photos" ]
-                , div [ style "display" "grid", style "grid-template-columns" "repeat(auto-fill, minmax(200px, 1fr))", style "gap" "15px" ]
-                    (List.map (viewPhoto model.serverUrl result.postName) result.photos)
-                ]
-
-          else
-            text ""
         , viewProgressMessages model.progressMessages
+        , viewProcessedPhotos model.serverUrl result.postName model.processedPhotos
+        , div [ class "article" ]
+            [ div [ class "article-header" ]
+                [ h1 [ class "article-title" ]
+                    [ text result.title ]
+                , div [ class "article-meta" ]
+                    [ text (formatDate result.date ++ formatAuthors result.authors) ]
+                ]
+            , div [ class "article-content" ]
+                (parseHtml result.htmlContent)
+            ]
         ]
+
+
+parseHtml : String -> List (Html Msg)
+parseHtml html =
+    case Html.Parser.run html of
+        Ok nodes ->
+            Html.Parser.Util.toVirtualDom nodes
+
+        Err _ ->
+            [ text "Error parsing blog content" ]
+
+
+formatDate : String -> String
+formatDate dateStr =
+    if String.isEmpty dateStr then
+        ""
+
+    else
+        dateStr
+
+
+formatAuthors : String -> String
+formatAuthors authors =
+    if String.isEmpty authors then
+        ""
+
+    else
+        " • " ++ authors
 
 
 viewPhoto : String -> String -> String -> Html Msg
@@ -412,16 +486,20 @@ uploadResponseDecoder =
 
 sseDataDecoder : Decode.Decoder SseData
 sseDataDecoder =
-    Decode.map3 SseData
+    Decode.map4 SseData
         (Decode.field "status" Decode.string)
         (Decode.maybe (Decode.field "message" Decode.string))
         (Decode.maybe (Decode.field "has_blog" Decode.bool))
+        (Decode.maybe (Decode.field "photo_name" Decode.string))
 
 
 blogResultDecoder : Decode.Decoder BlogResult
 blogResultDecoder =
-    Decode.map3 BlogResult
-        (Decode.field "blog_content" Decode.string)
+    Decode.map6 BlogResult
+        (Decode.field "html_content" Decode.string)
+        (Decode.field "title" Decode.string)
+        (Decode.field "date" Decode.string)
+        (Decode.field "authors" Decode.string)
         (Decode.field "photos" (Decode.list Decode.string))
         (Decode.field "post_name" Decode.string)
 

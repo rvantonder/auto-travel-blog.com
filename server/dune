@@ -1,7 +1,7 @@
 (executable
  (name server)
  (modules server public)
- (libraries base dream ulid)
+ (libraries base dream ulid omd re)
  (preprocess
   (pps lwt_ppx)))
 

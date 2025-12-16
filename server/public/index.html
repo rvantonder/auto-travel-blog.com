@@ -4,6 +4,187 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Auto Travel Blogger</title>
+    <style>
+        /* Article content styling */
+        .article {
+            background: white;
+            border-radius: 8px;
+            padding: 3rem 2.5rem;
+            border: 1px solid #e5e5e5;
+            margin-top: 30px;
+        }
+
+        .article-header {
+            margin-bottom: 2rem;
+            padding-bottom: 1.5rem;
+            border-bottom: 1px solid #e5e5e5;
+        }
+
+        .article-title {
+            font-size: 2.5rem;
+            font-weight: 700;
+            color: #111;
+            line-height: 1.2;
+            margin-bottom: 1rem;
+        }
+
+        .article-meta {
+            color: #666;
+            font-size: 0.9rem;
+        }
+
+        .article-content {
+            font-size: 1.05rem;
+            line-height: 1.8;
+            color: #333;
+        }
+
+        /* Typography */
+        .article-content h2 {
+            font-size: 1.8rem;
+            font-weight: 600;
+            color: #111;
+            margin: 2.5rem 0 1rem;
+        }
+
+        .article-content h3 {
+            font-size: 1.4rem;
+            font-weight: 600;
+            color: #111;
+            margin: 2rem 0 1rem;
+        }
+
+        .article-content h4 {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #333;
+            margin: 1.5rem 0 0.75rem;
+        }
+
+        .article-content p {
+            margin: 1rem 0;
+        }
+
+        .article-content strong {
+            font-weight: 600;
+            color: #111;
+        }
+
+        .article-content em {
+            font-style: italic;
+            color: #666;
+        }
+
+        .article-content a {
+            color: #0066cc;
+            text-decoration: none;
+            border-bottom: 1px solid #0066cc33;
+            transition: all 0.2s ease;
+        }
+
+        .article-content a:hover {
+            border-bottom-color: #0066cc;
+        }
+
+        /* Lists */
+        .article-content ul,
+        .article-content ol {
+            margin: 1rem 0;
+            padding-left: 1.5rem;
+        }
+
+        .article-content li {
+            margin: 0.5rem 0;
+        }
+
+        /* Blockquotes */
+        .article-content blockquote {
+            margin: 1.5rem 0;
+            padding: 1rem 1.5rem;
+            border-left: 4px solid #0066cc;
+            background: #f8f9fa;
+            border-radius: 4px;
+        }
+
+        .article-content blockquote p {
+            margin: 0.5rem 0;
+        }
+
+        /* Images */
+        .article-content img {
+            max-width: 100%;
+            height: auto;
+            border-radius: 6px;
+            margin: 1.5rem auto;
+            display: block;
+        }
+
+        /* Tables */
+        .article-content table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 1.5rem 0;
+            font-size: 0.95rem;
+        }
+
+        .article-content th {
+            background: #f8f9fa;
+            padding: 0.75rem;
+            text-align: left;
+            font-weight: 600;
+            border-bottom: 2px solid #dee2e6;
+        }
+
+        .article-content td {
+            padding: 0.75rem;
+            border-bottom: 1px solid #dee2e6;
+        }
+
+        .article-content tr:hover {
+            background: #f8f9fa;
+        }
+
+        /* Code */
+        .article-content code {
+            background: #f5f5f5;
+            padding: 0.2em 0.4em;
+            border-radius: 3px;
+            font-size: 0.9em;
+            font-family: 'Courier New', monospace;
+        }
+
+        .article-content pre {
+            background: #f5f5f5;
+            padding: 1rem;
+            border-radius: 6px;
+            overflow-x: auto;
+            margin: 1.5rem 0;
+        }
+
+        .article-content pre code {
+            background: none;
+            padding: 0;
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .article {
+                padding: 2rem 1.5rem;
+            }
+
+            .article-title {
+                font-size: 2rem;
+            }
+
+            .article-content h2 {
+                font-size: 1.5rem;
+            }
+
+            .article-content h3 {
+                font-size: 1.25rem;
+            }
+        }
+    </style>
     <script src="/public/dist/main.js"></script>
     <script src="/public/dist/sse-listener.js"></script>
 </head>
@@ -17,6 +198,16 @@
                 height: window.innerHeight,
                 serverUrl: '%s'
             }
+        });
+
+        // Port: Scroll element to bottom
+        app.ports.scrollToBottom.subscribe(function(elementId) {
+            requestAnimationFrame(function() {
+                var element = document.getElementById(elementId);
+                if (element) {
+                    element.scrollTop = element.scrollHeight;
+                }
+            });
         });
     </script>
 </body>

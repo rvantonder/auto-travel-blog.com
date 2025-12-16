@@ -3,8 +3,10 @@ client/elm-stuff
 client/package-lock.json
 client/public/dist
 client/index.js
+client/elm-stuff
 server/public/dist
 server/_build
+server/_build-check
 *.swp
 .DS_Store
 data

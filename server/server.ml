@@ -1,3 +1,41 @@
+(* MDX/Markdown frontmatter parser *)
+let parse_frontmatter content =
+  let lines = String.split_on_char '\n' content in
+  match lines with
+  | "---" :: rest ->
+    let rec extract_frontmatter acc = function
+      | "---" :: remaining -> (List.rev acc, String.concat "\n" remaining)
+      | line :: remaining -> extract_frontmatter (line :: acc) remaining
+      | [] -> (List.rev acc, "")
+    in
+    let (fm_lines, markdown) = extract_frontmatter [] rest in
+    let frontmatter =
+      List.fold_left (fun acc line ->
+        match String.split_on_char ':' line with
+        | key :: value_parts ->
+          let key = String.trim key in
+          let value = String.concat ":" value_parts |> String.trim in
+          (key, value) :: acc
+        | _ -> acc
+      ) [] fm_lines
+    in
+    (Some frontmatter, String.trim markdown)
+  | _ -> (None, content)
+
+(* Replace image paths in markdown *)
+let rewrite_image_paths markdown post_name =
+  let pattern = Re.Pcre.regexp "!\\[([^\\]]*)\\]\\(/static/images/([^)]+)\\)" in
+  Re.replace_string pattern ~by:(fun match_str ->
+    let alt = Re.Group.get match_str 1 in
+    let img_name = Re.Group.get match_str 2 in
+    Printf.sprintf "![%s](/api/blog/%s/photo/%s)" alt post_name img_name
+  ) markdown
+
+(* Convert markdown to HTML *)
+let markdown_to_html markdown =
+  let doc = Omd.of_string markdown in
+  Omd.to_html doc
+
 module Env = struct
   let server_interface =
     match Sys.getenv "SERVER_INTERFACE" with
@@ -218,11 +256,51 @@ let blog_progress_sse_route request =
                     if List.length !last_lines > max_last_lines then
                       last_lines := List.rev !last_lines |> (fun l -> List.tl l) |> List.rev;
 
-                    (* Send all output as progress messages *)
-                    let json_msg = `Assoc [
-                      ("status", `String "progress");
-                      ("message", `String line)
-                    ] in
+                    (* Check if this line contains photo information *)
+                    let photo_name_opt =
+                      (* Look for lines like "✓ Photos copied to posts/post_name/outputs/photos/" *)
+                      (* or extract from photo-XX.jpg patterns in the output *)
+                      if String.length line > 10 then
+                        try
+                          (* Try to find photo filename patterns *)
+                          let rec find_photo_name s pos =
+                            try
+                              let idx = String.index_from s pos '/' in
+                              let remaining = String.sub s idx (String.length s - idx) in
+                              if String.contains remaining '.' then
+                                let parts = String.split_on_char '/' remaining in
+                                let last = List.rev parts |> List.hd in
+                                if String.ends_with ~suffix:".jpg" last ||
+                                   String.ends_with ~suffix:".jpeg" last ||
+                                   String.ends_with ~suffix:".JPG" last ||
+                                   String.ends_with ~suffix:".JPEG" last then
+                                  Some (String.split_on_char ' ' last |> List.hd)
+                                else
+                                  find_photo_name s (idx + 1)
+                              else
+                                find_photo_name s (idx + 1)
+                            with Not_found -> None
+                          in
+                          find_photo_name line 0
+                        with _ -> None
+                      else
+                        None
+                    in
+
+                    (* Send progress message with optional photo name *)
+                    let json_msg = match photo_name_opt with
+                      | Some photo_name ->
+                        `Assoc [
+                          ("status", `String "progress");
+                          ("message", `String line);
+                          ("photo_name", `String photo_name)
+                        ]
+                      | None ->
+                        `Assoc [
+                          ("status", `String "progress");
+                          ("message", `String line)
+                        ]
+                    in
                     let%lwt () = Dream.write stream ("data: " ^ Yojson.Safe.to_string json_msg ^ "\n\n") in
                     let%lwt () = Dream.flush stream in
                     read_output ()
@@ -290,7 +368,30 @@ let blog_result_route request =
   if not (Sys.file_exists blog_file) then
     Dream.respond ~code:404 "Blog post not found"
   else
-    let%lwt blog_content = Lwt_io.with_file ~mode:Lwt_io.Input blog_file Lwt_io.read in
+    let%lwt mdx_content = Lwt_io.with_file ~mode:Lwt_io.Input blog_file Lwt_io.read in
+
+    (* Parse frontmatter and content *)
+    let (frontmatter_opt, markdown) = parse_frontmatter mdx_content in
+
+    (* Rewrite image paths *)
+    let markdown_with_paths = rewrite_image_paths markdown post_name in
+
+    (* Convert to HTML *)
+    let html_content = markdown_to_html markdown_with_paths in
+
+    (* Extract frontmatter fields *)
+    let get_fm_field fm key default =
+      match fm with
+      | Some fields ->
+        (match List.assoc_opt key fields with
+         | Some v -> v
+         | None -> default)
+      | None -> default
+    in
+
+    let title = get_fm_field frontmatter_opt "title" "Untitled" in
+    let date = get_fm_field frontmatter_opt "date" "" in
+    let authors = get_fm_field frontmatter_opt "authors" "" in
 
     (* Get list of photo files *)
     let photo_files =
@@ -306,7 +407,10 @@ let blog_result_route request =
     in
 
     let result = `Assoc [
-      ("blog_content", `String blog_content);
+      ("html_content", `String html_content);
+      ("title", `String title);
+      ("date", `String date);
+      ("authors", `String authors);
       ("photos", `List (List.map (fun f -> `String f) photo_files));
       ("post_name", `String post_name)
     ] in
