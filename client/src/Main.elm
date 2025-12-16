@@ -1,6 +1,7 @@
 port module Main exposing (main)
 
 import Browser
+import Browser.Dom as Dom
 import File exposing (File)
 import File.Select as Select
 import Html exposing (..)
@@ -11,6 +12,7 @@ import Html.Parser.Util
 import Http
 import Json.Decode as Decode
 import Json.Encode as Encode
+import Task
 
 
 -- PORTS
@@ -64,6 +66,7 @@ type alias UploadResponse =
 
 type alias BlogResult =
     { htmlContent : String
+    , rawMarkdown : String
     , title : String
     , date : String
     , authors : String
@@ -83,6 +86,7 @@ type Msg
     | DragOver
     | Drop (List File)
     | Reset
+    | ScrollComplete (Result Dom.Error ())
 
 
 type alias SseData =
@@ -105,6 +109,16 @@ init flags =
       }
     , Cmd.none
     )
+
+
+scrollToBottomCmd : Cmd Msg
+scrollToBottomCmd =
+    Dom.getViewportOf "progress-log"
+        |> Task.andThen
+            (\info ->
+                Dom.setViewportOf "progress-log" 0 info.scene.height
+            )
+        |> Task.attempt ScrollComplete
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -156,12 +170,16 @@ update msg model =
                         finalModel =
                             case data.photoName of
                                 Just photoName ->
-                                    { updatedModel | processedPhotos = updatedModel.processedPhotos ++ [ photoName ] }
+                                    -- Only add photo if not already in list (avoid duplicates)
+                                    if List.member photoName updatedModel.processedPhotos then
+                                        updatedModel
+                                    else
+                                        { updatedModel | processedPhotos = updatedModel.processedPhotos ++ [ photoName ] }
 
                                 Nothing ->
                                     updatedModel
                     in
-                    ( finalModel, scrollToBottom "progress-log" )
+                    ( finalModel, scrollToBottomCmd )
 
                 "completed" ->
                     case model.uploadStatus of
@@ -170,7 +188,10 @@ update msg model =
                                 | uploadStatus = Completed
                                 , progressMessages = model.progressMessages ++ [ "Blog generation complete!" ]
                               }
-                            , fetchBlogResult model.serverUrl postName
+                            , Cmd.batch
+                                [ fetchBlogResult model.serverUrl postName
+                                , scrollToBottomCmd
+                                ]
                             )
 
                         _ ->
@@ -223,6 +244,10 @@ update msg model =
               }
             , Cmd.none
             )
+
+        ScrollComplete _ ->
+            -- Ignore scroll result
+            ( model, Cmd.none )
 
 
 view : Model -> Html Msg
@@ -418,6 +443,16 @@ viewBlogResult result model =
             ]
         , viewProgressMessages model.progressMessages
         , viewProcessedPhotos model.serverUrl result.postName model.processedPhotos
+        , div [ style "background-color" "#f5f5f5", style "padding" "20px", style "margin" "20px 0", style "border-radius" "8px" ]
+            [ h3 [] [ text "DEBUG: Raw Markdown (ALL)" ]
+            , pre [ style "white-space" "pre-wrap", style "word-wrap" "break-word", style "font-size" "12px", style "background-color" "white", style "padding" "10px", style "border" "1px solid #ddd", style "max-height" "400px", style "overflow-y" "auto" ]
+                [ text result.rawMarkdown ]
+            ]
+        , div [ style "background-color" "#f5f5f5", style "padding" "20px", style "margin" "20px 0", style "border-radius" "8px" ]
+            [ h3 [] [ text "DEBUG: Parsed HTML (ALL)" ]
+            , pre [ style "white-space" "pre-wrap", style "word-wrap" "break-word", style "font-size" "12px", style "background-color" "white", style "padding" "10px", style "border" "1px solid #ddd", style "max-height" "400px", style "overflow-y" "auto" ]
+                [ text result.htmlContent ]
+            ]
         , div [ class "article" ]
             [ div [ class "article-header" ]
                 [ h1 [ class "article-title" ]
@@ -495,8 +530,9 @@ sseDataDecoder =
 
 blogResultDecoder : Decode.Decoder BlogResult
 blogResultDecoder =
-    Decode.map6 BlogResult
+    Decode.map7 BlogResult
         (Decode.field "html_content" Decode.string)
+        (Decode.field "raw_markdown" Decode.string)
         (Decode.field "title" Decode.string)
         (Decode.field "date" Decode.string)
         (Decode.field "authors" Decode.string)

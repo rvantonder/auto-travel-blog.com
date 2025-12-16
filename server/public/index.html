@@ -202,12 +202,17 @@
 
         // Port: Scroll element to bottom
         app.ports.scrollToBottom.subscribe(function(elementId) {
-            requestAnimationFrame(function() {
-                var element = document.getElementById(elementId);
-                if (element) {
-                    element.scrollTop = element.scrollHeight;
-                }
-            });
+            // Use setTimeout with double requestAnimationFrame to ensure DOM has updated
+            setTimeout(function() {
+                requestAnimationFrame(function() {
+                    requestAnimationFrame(function() {
+                        var element = document.getElementById(elementId);
+                        if (element) {
+                            element.scrollTop = element.scrollHeight;
+                        }
+                    });
+                });
+            }, 10);
         });
     </script>
 </body>

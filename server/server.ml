@@ -24,12 +24,22 @@ let parse_frontmatter content =
 
 (* Replace image paths in markdown *)
 let rewrite_image_paths markdown post_name =
-  let pattern = Re.Pcre.regexp "!\\[([^\\]]*)\\]\\(/static/images/([^)]+)\\)" in
-  Re.replace_string pattern ~by:(fun match_str ->
-    let alt = Re.Group.get match_str 1 in
-    let img_name = Re.Group.get match_str 2 in
+  (* First, rewrite markdown image syntax *)
+  let pattern = Re.Pcre.re "!\\[([^\\]]*)\\]\\(/static/images/([^)]+)\\)" in
+  let compiled = Re.compile pattern in
+  let result = Re.replace compiled ~f:(fun group ->
+    let alt = Re.Group.get group 1 in
+    let img_name = Re.Group.get group 2 in
     Printf.sprintf "![%s](/api/blog/%s/photo/%s)" alt post_name img_name
-  ) markdown
+  ) markdown in
+
+  (* Also rewrite HTML img tags *)
+  let html_pattern = Re.Pcre.re "src=\"/static/images/([^\"]+)\"" in
+  let html_compiled = Re.compile html_pattern in
+  Re.replace html_compiled ~f:(fun group ->
+    let img_name = Re.Group.get group 1 in
+    Printf.sprintf "src=\"/api/blog/%s/photo/%s\"" post_name img_name
+  ) result
 
 (* Convert markdown to HTML *)
 let markdown_to_html markdown =
@@ -112,8 +122,12 @@ let public_route request =
 let index_page_template url =
   let%lwt index = public_route (Dream.request ~target:"index.html" "") in
   let%lwt content = Dream.body index in
-  let fmt = Scanf.format_from_string content "%s" in
-  let content = Format.sprintf fmt url in
+  (* Simple string replacement for server URL - avoid Scanf for large HTML *)
+  let content =
+    let re = Re.str "%s" in
+    let compiled = Re.compile re in
+    Re.replace_string compiled ~by:url content
+  in
   Lwt.return content
 
 let index_page = ref ""
@@ -257,34 +271,24 @@ let blog_progress_sse_route request =
                       last_lines := List.rev !last_lines |> (fun l -> List.tl l) |> List.rev;
 
                     (* Check if this line contains photo information *)
+                    (* Look for pattern: "  filename.jpg -> new-filename.jpg" *)
                     let photo_name_opt =
-                      (* Look for lines like "✓ Photos copied to posts/post_name/outputs/photos/" *)
-                      (* or extract from photo-XX.jpg patterns in the output *)
-                      if String.length line > 10 then
-                        try
-                          (* Try to find photo filename patterns *)
-                          let rec find_photo_name s pos =
-                            try
-                              let idx = String.index_from s pos '/' in
-                              let remaining = String.sub s idx (String.length s - idx) in
-                              if String.contains remaining '.' then
-                                let parts = String.split_on_char '/' remaining in
-                                let last = List.rev parts |> List.hd in
-                                if String.ends_with ~suffix:".jpg" last ||
-                                   String.ends_with ~suffix:".jpeg" last ||
-                                   String.ends_with ~suffix:".JPG" last ||
-                                   String.ends_with ~suffix:".JPEG" last then
-                                  Some (String.split_on_char ' ' last |> List.hd)
-                                else
-                                  find_photo_name s (idx + 1)
-                              else
-                                find_photo_name s (idx + 1)
-                            with Not_found -> None
-                          in
-                          find_photo_name line 0
-                        with _ -> None
-                      else
-                        None
+                      try
+                        let arrow_idx = String.index line '>' in
+                        if arrow_idx > 0 && String.get line (arrow_idx - 1) = '-' then
+                          (* Found "->", extract filename after it *)
+                          let after_arrow = String.sub line (arrow_idx + 1) (String.length line - arrow_idx - 1) in
+                          let trimmed = String.trim after_arrow in
+                          if String.ends_with ~suffix:".jpg" trimmed ||
+                             String.ends_with ~suffix:".jpeg" trimmed ||
+                             String.ends_with ~suffix:".JPG" trimmed ||
+                             String.ends_with ~suffix:".JPEG" trimmed then
+                            Some trimmed
+                          else
+                            None
+                        else
+                          None
+                      with Not_found -> None
                     in
 
                     (* Send progress message with optional photo name *)
@@ -373,11 +377,17 @@ let blog_result_route request =
     (* Parse frontmatter and content *)
     let (frontmatter_opt, markdown) = parse_frontmatter mdx_content in
 
+    Dream.log "Raw markdown length: %d chars" (String.length markdown);
+    Dream.log "First 500 chars: %s" (String.sub markdown 0 (min 500 (String.length markdown)));
+
     (* Rewrite image paths *)
     let markdown_with_paths = rewrite_image_paths markdown post_name in
 
     (* Convert to HTML *)
     let html_content = markdown_to_html markdown_with_paths in
+
+    Dream.log "HTML content length: %d chars" (String.length html_content);
+    Dream.log "First 500 chars of HTML: %s" (String.sub html_content 0 (min 500 (String.length html_content)));
 
     (* Extract frontmatter fields *)
     let get_fm_field fm key default =
@@ -408,6 +418,7 @@ let blog_result_route request =
 
     let result = `Assoc [
       ("html_content", `String html_content);
+      ("raw_markdown", `String markdown_with_paths);
       ("title", `String title);
       ("date", `String date);
       ("authors", `String authors);
